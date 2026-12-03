@@ -1,0 +1,120 @@
+name: Dependency security
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-security-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  trivy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.76.2
+          cache: false
+
+      - name: Scan locked dependencies
+        run: |
+          New-Item -ItemType Directory -Path security-report | Out-Null
+          trivy --version | Out-File security-report/tool-version.txt
+          trivy fs `
+            --scanners vuln `
+            --include-dev-deps `
+            --ignore-unfixed=false `
+            --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL `
+            --exit-code 0 `
+            --timeout 10m `
+            --skip-dirs .git,.venv,node_modules,backend/.venv,frontend/node_modules,experiments/.venv,_docs,_src,security-report `
+            --format json `
+            --output security-report/trivy.json `
+            .
+          if ($LASTEXITCODE -ne 0) { throw 'Trivy scan failed.' }
+
+      - name: Write vulnerability report
+        id: report
+        run: |
+          $report = Get-Content security-report/trivy.json -Raw | ConvertFrom-Json
+          if (-not $report.SchemaVersion -or $null -eq $report.Results) {
+            throw 'Invalid Trivy report.'
+          }
+          foreach ($target in @('backend/uv.lock', 'experiments/uv.lock', 'frontend/package-lock.json')) {
+            if (-not ($report.Results | Where-Object Target -EQ $target)) {
+              throw "Missing Trivy result: $target"
+            }
+          }
+          $findings = @(
+            foreach ($result in $report.Results) {
+              foreach ($finding in $result.Vulnerabilities) {
+                [pscustomobject]@{
+                  Target = $result.Target
+                  Package = $finding.PkgName
+                  Installed = $finding.InstalledVersion
+                  Severity = $finding.Severity
+                  Advisory = $finding.VulnerabilityID
+                  Fixed = $(if ($finding.FixedVersion) { $finding.FixedVersion } else { 'No fix available' })
+                }
+              }
+            }
+          )
+          $highCount = @($findings | Where-Object { $_.Severity -in @('HIGH', 'CRITICAL') }).Count
+          "high_count=$highCount" >> $env:GITHUB_OUTPUT
+          @(
+            '# Dependency vulnerability scan'
+            ''
+            "Commit: $env:GITHUB_SHA"
+            "HIGH/CRITICAL findings: $highCount (including vulnerabilities without a fix)."
+            ''
+            'Scope: backend, frontend and experiments lockfiles, including development dependencies.'
+            'OS packages and container images are outside this scan.'
+            ''
+            '| Target | Package | Installed | Severity | Advisory | Fixed version |'
+            '| --- | --- | --- | --- | --- | --- |'
+          ) >> $env:GITHUB_STEP_SUMMARY
+          foreach ($finding in $findings) {
+            $cells = @($finding.Target, $finding.Package, $finding.Installed, $finding.Severity, $finding.Advisory, $finding.Fixed)
+            $cells = $cells | ForEach-Object { [string]$_ -replace '\|', '&#124;' -replace '<', '&lt;' }
+            '| ' + ($cells -join ' | ') + ' |' >> $env:GITHUB_STEP_SUMMARY
+          }
+          '' >> $env:GITHUB_STEP_SUMMARY
+          'The JSON artifact contains advisory URLs and full details.' >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Explain incomplete scan
+        if: failure()
+        run: |
+          'Scan incomplete: installation, database download, scan or report generation failed. Inspect failed step logs.' >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dependency-security-${{ github.run_id }}-${{ github.run_attempt }}
+          path: security-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Fail for HIGH or CRITICAL vulnerabilities
+        if: steps.report.outcome == 'success'
+        env:
+          HIGH_COUNT: ${{ steps.report.outputs.high_count }}
+        run: |
+          if ([int]$env:HIGH_COUNT -gt 0) {
+            throw "Found $env:HIGH_COUNT HIGH/CRITICAL vulnerabilities. See job summary and report artifact."
+          }
