@@ -204,9 +204,13 @@ class LoginSessions:
     ) -> LoginOutcome:
         if operation == "magic_request":
             cookies = result.get("cookies")
-            if result.get("status") != "magic_sent" or not isinstance(cookies, dict) or any(
-                not isinstance(key, str) or not isinstance(value, str)
-                for key, value in cookies.items()
+            if (
+                result.get("status") != "magic_sent"
+                or not isinstance(cookies, dict)
+                or any(
+                    not isinstance(key, str) or not isinstance(value, str)
+                    for key, value in cookies.items()
+                )
             ):
                 raise FoodoraError("provider_response_invalid")
             session.cookies = cookies.copy()

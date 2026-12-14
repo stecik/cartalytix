@@ -171,8 +171,7 @@ def execute(payload: dict[str, Any]) -> dict[str, Any]:
             or any(not isinstance(method, str) or method not in METHODS for method in methods)
             or not isinstance(cookies, dict)
             or any(
-                name not in SITE_COOKIE_NAMES
-                or not valid_credential(value)
+                name not in SITE_COOKIE_NAMES or not valid_credential(value)
                 for name, value in cookies.items()
             )
         ):

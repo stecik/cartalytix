@@ -174,7 +174,10 @@ def test_magic_link_redeems_only_foodora_url_and_verifies_history() -> None:
 
 def test_magic_link_rejects_foreign_url_without_provider_request() -> None:
     result = invoke(
-        {"command": "magic_redeem", "link": "https://evil.example/login?token=11111111-2222-4333-8444-555555555555"},
+        {
+            "command": "magic_redeem",
+            "link": "https://evil.example/login?token=11111111-2222-4333-8444-555555555555",
+        },
         [],
     )
     assert result.get("error") == "magic_link_rejected"
