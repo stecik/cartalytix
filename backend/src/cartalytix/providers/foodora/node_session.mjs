@@ -5,6 +5,8 @@ const SITE = "https://www.foodora.cz";
 const LOGIN = `${SITE}/login/new`;
 const HISTORY = "https://cz.fd-api.com/api/v5/orders/order_history?include=order_products,order_details&offset=0&limit=1&language_id=3";
 const COOKIE_NAMES = ["token", "refresh_token", "device_token"];
+const FLOW_COOKIE_NAMES = ["dhhPerseusGuestId", "dhhPerseusSessionId", "ld_key", "_pxhd", "__cf_bm"];
+const SITE_COOKIE_NAMES = [...COOKIE_NAMES, ...FLOW_COOKIE_NAMES];
 const METHODS = ["EMAIL", "SMS", "CALL"];
 
 /** @typedef {{access_token:string,refresh_token:string,device_token:string,subject:string,expires:number}} Session */
@@ -59,7 +61,7 @@ export async function execute(input, fetcher = fetch) {
   if (old) {
     jar.set("token", old.access_token); jar.set("refresh_token", old.refresh_token); jar.set("device_token", old.device_token);
   } else if (object(input.cookies)) {
-    for (const name of COOKIE_NAMES) {
+    for (const name of SITE_COOKIE_NAMES) {
       const value = input.cookies[name];
       if (credential(value)) jar.set(name, value);
     }
@@ -93,7 +95,7 @@ export async function execute(input, fetcher = fetch) {
         const [pair, ...attributes] = raw.split(";");
         const split = pair.indexOf("=");
         const name = pair.slice(0, split).trim();
-        if (!COOKIE_NAMES.includes(name)) continue;
+        if (!SITE_COOKIE_NAMES.includes(name)) continue;
         const attrs = new Map(attributes.map(part => {
           const p = part.trim(); const i = p.indexOf("=");
           return i < 0 ? [p.toLowerCase(), ""] : [p.slice(0,i).toLowerCase(), p.slice(i+1)];
@@ -120,11 +122,11 @@ export async function execute(input, fetcher = fetch) {
     }
     if (response.status === 403 && stage !== "login") throw new FoodoraError("challenge_required");
     if (response.status === 401 || response.status === 403) {
-      throw new FoodoraError(stage === "login" ? "credentials_rejected" : "auth_required");
+      throw new FoodoraError(stage === "login" ? "credentials_rejected" : stage === "magic_login" ? "magic_link_rejected" : "auth_required");
     }
     if (response.status !== 200 || data.error || data.success === false || exception
       || (typeof data.status_code === "number" && data.status_code >= 400)) {
-      throw new FoodoraError(stage === "login" ? "credentials_rejected" : stage === "refresh" ? "refresh_rejected" : "provider_response_invalid");
+      throw new FoodoraError(stage === "login" ? "credentials_rejected" : stage === "magic_login" ? "magic_link_rejected" : stage === "refresh" ? "refresh_rejected" : "provider_response_invalid");
     }
     return data;
   }
@@ -159,6 +161,29 @@ export async function execute(input, fetcher = fetch) {
     await request(`${LOGIN}/api/refresh-token`, "refresh", {country: "cz", platform: "b2c",
       device_token: old.device_token, refresh_token: old.refresh_token}, {"X-FP-API-KEY": "volo"});
     return outcome(await verify(old.subject), true);
+  }
+  if (input.command === "magic_request") {
+    if (typeof input.username !== "string" || !input.username.trim() || input.username.length > 254) throw new FoodoraError("input_invalid");
+    await request(LOGIN, "bootstrap", undefined, {}, false);
+    const sent = await request(`${LOGIN}/api/magic-link`, "magic_request",
+      {email: input.username.trim(), screen: "home", incogniaToken: ""});
+    if (sent.status !== true) throw new FoodoraError("provider_response_invalid");
+    return {status: "magic_sent", cookies: Object.fromEntries(jar)};
+  }
+  if (input.command === "magic_redeem") {
+    if (typeof input.link !== "string" || input.link.length > 2048) throw new FoodoraError("input_invalid");
+    let link;
+    try { link = new URL(input.link); }
+    catch { throw new FoodoraError("magic_link_rejected"); }
+    const hash = link.searchParams.get("token");
+    if (link.protocol !== "https:" || link.hostname !== "www.foodora.cz" || link.pathname !== "/login"
+      || link.username || link.password || !hash || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(hash)
+      || [...link.searchParams.keys()].some(key => !["token", "screen"].includes(key))) {
+      throw new FoodoraError("magic_link_rejected");
+    }
+    jar.delete("token");
+    await request(`${LOGIN}/api/magic-link-login`, "magic_login", {hash, incogniaToken: ""});
+    return outcome(await verify(), false);
   }
   if (!["login", "otp"].includes(String(input.command)) || typeof input.username !== "string"
     || !input.username.trim() || input.username.length > 254 || typeof input.password !== "string"

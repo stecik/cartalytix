@@ -11,7 +11,7 @@ const emit = defineEmits<{ connected: [connection: Connection]; cancel: [] }>();
 const { t } = useI18n();
 type VerificationMethod = "EMAIL" | "SMS" | "CALL";
 interface LoginResult {
-  step: "method" | "otp" | "completed";
+  step: "method" | "otp" | "link" | "completed";
   flow_id?: string | null;
   methods: VerificationMethod[];
   method?: VerificationMethod | null;
@@ -21,8 +21,10 @@ interface LoginResult {
 const email = ref("");
 const password = ref("");
 const code = ref("");
+const magicLink = ref("");
+const mode = ref<"password" | "link">("password");
 const flowId = ref<string | null>(null);
-const step = ref<"credentials" | "method" | "otp">("credentials");
+const step = ref<"credentials" | "method" | "otp" | "link">("credentials");
 const methods = ref<VerificationMethod[]>([]);
 const method = ref<VerificationMethod>("EMAIL");
 const methodOptions = computed(() => methods.value.map((value) => ({ value, label: t(`foodoraMethod${value}`) })));
@@ -30,6 +32,7 @@ const busy = ref(false);
 const errorKey = ref("");
 const codeInput = ref<HTMLInputElement | null>(null);
 const endpoint = `/providers/foodora/connections/${props.connectionId}/login`;
+const magicEndpoint = `/providers/foodora/connections/${props.connectionId}/magic-link`;
 let disposed = false;
 
 function loginError(error: unknown): string {
@@ -37,6 +40,7 @@ function loginError(error: unknown): string {
   if (value === "credentials_rejected") return "foodoraCredentialsRejected";
   if (value === "account_not_found" || value === "password_login_unavailable") return "foodoraPasswordUnavailable";
   if (value === "otp_rejected") return "foodoraCodeRejected";
+  if (value === "magic_link_rejected") return "foodoraMagicLinkRejected";
   if (value === "login_expired") return "foodoraLoginExpired";
   if (value === "challenge_required") return "foodoraVerificationRequired";
   if (value === "login_busy" || value === "connection_busy") return "lidlLoginBusy";
@@ -55,6 +59,14 @@ function resetFlow(): void {
   step.value = "credentials";
   methods.value = [];
   code.value = "";
+  magicLink.value = "";
+}
+
+function setMode(value: "password" | "link"): void {
+  if (busy.value || mode.value === value) return;
+  resetFlow();
+  errorKey.value = "";
+  mode.value = value;
 }
 
 function close(): void {
@@ -81,11 +93,14 @@ async function submit(): Promise<void> {
   const action = step.value;
   // Keep secrets out of query caches and clear inputs before waiting.
   const body = action === "credentials"
-    ? { email: email.value.trim(), password: password.value }
-    : action === "method" ? { method: method.value } : { code: code.value };
-  password.value = code.value = "";
+    ? mode.value === "link" ? { email: email.value.trim() } : { email: email.value.trim(), password: password.value }
+    : action === "method" ? { method: method.value } : action === "link" ? { link: magicLink.value.trim() } : { code: code.value };
+  password.value = code.value = magicLink.value = "";
   try {
-    const path = action === "credentials" ? endpoint : `${endpoint}/${identifier}/${action === "method" ? "send" : "verify"}`;
+    const path = action === "credentials"
+      ? mode.value === "link" ? magicEndpoint : endpoint
+      : action === "link" ? `${magicEndpoint}/${identifier}/verify`
+      : `${endpoint}/${identifier}/${action === "method" ? "send" : "verify"}`;
     const result = await request<LoginResult>(path, {
       method: "POST", body: JSON.stringify(body),
     });
@@ -106,6 +121,9 @@ async function submit(): Promise<void> {
       step.value = "otp";
       await nextTick();
       codeInput.value?.focus();
+    } else if (result.step === "link" && result.flow_id) {
+      flowId.value = result.flow_id;
+      step.value = "link";
     } else {
       if (result.flow_id && result.flow_id !== identifier) discardFlow(result.flow_id);
       resetFlow();
@@ -119,6 +137,7 @@ async function submit(): Promise<void> {
   } finally {
     if ("password" in body) body.password = "";
     if ("code" in body) body.code = "";
+    if ("link" in body) body.link = "";
     busy.value = false;
   }
 }
@@ -128,16 +147,27 @@ onBeforeUnmount(close);
 
 <template>
   <form class="connection-form" :aria-busy="busy" @submit.prevent="submit">
-    <p class="section-note">{{ t("foodoraLoginSafety") }}</p>
+    <div v-if="step === 'credentials'" class="connection-actions">
+      <AppButton type="button" :variant="mode === 'password' ? 'primary' : 'secondary'" :aria-pressed="mode === 'password'" :disabled="busy" @click="setMode('password')">{{ t("foodoraPasswordMode") }}</AppButton>
+      <AppButton type="button" :variant="mode === 'link' ? 'primary' : 'secondary'" :aria-pressed="mode === 'link'" :disabled="busy" @click="setMode('link')">{{ t("foodoraMagicLinkMode") }}</AppButton>
+    </div>
+    <p class="section-note">{{ t(mode === "link" ? "foodoraMagicLinkSafety" : "foodoraLoginSafety") }}</p>
     <template v-if="step === 'credentials'">
       <label :for="`foodora-email-${connectionId}`">{{ t("foodoraEmail") }}</label>
       <input :id="`foodora-email-${connectionId}`" v-model="email" type="email" autocomplete="username" maxlength="254" required :disabled="busy" />
-      <label :for="`foodora-password-${connectionId}`">{{ t("foodoraPassword") }}</label>
-      <input :id="`foodora-password-${connectionId}`" v-model="password" type="password" autocomplete="off" maxlength="1024" required :disabled="busy" />
+      <template v-if="mode === 'password'">
+        <label :for="`foodora-password-${connectionId}`">{{ t("foodoraPassword") }}</label>
+        <input :id="`foodora-password-${connectionId}`" v-model="password" type="password" autocomplete="off" maxlength="1024" required :disabled="busy" />
+      </template>
     </template>
     <template v-else-if="step === 'method'">
       <label>{{ t("foodoraVerificationMethod") }}</label>
       <AppSelect v-model="method" class="method-select" :options="methodOptions" :label="t('foodoraVerificationMethod')" :disabled="busy" />
+    </template>
+    <template v-else-if="step === 'link'">
+      <p class="verification-note">{{ t("foodoraMagicLinkInstructions") }}</p>
+      <label :for="`foodora-link-${connectionId}`">{{ t("foodoraMagicLinkLabel") }}</label>
+      <input :id="`foodora-link-${connectionId}`" v-model="magicLink" type="url" autocomplete="off" maxlength="2048" required :disabled="busy" />
     </template>
     <template v-else>
       <p class="verification-note">{{ t("foodoraCodeInstructions") }}</p>
@@ -146,7 +176,7 @@ onBeforeUnmount(close);
     </template>
     <p v-if="errorKey" class="form-alert" role="alert">{{ t(errorKey) }}</p>
     <div class="connection-actions">
-      <AppButton type="submit" variant="primary" :disabled="busy">{{ t(busy ? "lidlSigningIn" : step === "method" ? "foodoraSendCode" : step === "otp" ? "foodoraVerifyCode" : "foodoraConnect") }}</AppButton>
+      <AppButton type="submit" variant="primary" :disabled="busy">{{ t(busy ? "lidlSigningIn" : step === "method" ? "foodoraSendCode" : step === "otp" ? "foodoraVerifyCode" : step === "link" ? "foodoraVerifyLink" : mode === "link" ? "foodoraRequestLink" : "foodoraConnect") }}</AppButton>
       <AppButton type="button" @click="cancel">{{ t("cancel") }}</AppButton>
     </div>
   </form>

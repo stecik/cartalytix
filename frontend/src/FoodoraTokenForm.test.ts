@@ -42,6 +42,33 @@ describe("foodora sign-in", () => {
     expect(wrapper.html()).not.toContain("private-password");
   });
 
+  it("requests and redeems an email link without a password", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ step: "link", flow_id: "flow-1", methods: [] }))
+      .mockResolvedValueOnce(Response.json(completedResult));
+    vi.stubGlobal("fetch", fetcher);
+    const wrapper = render();
+    await wrapper.findAll('button[type="button"]')[1]?.trigger("click");
+    expect(wrapper.find('input[type="password"]').exists()).toBe(false);
+    await wrapper.get('input[type="email"]').setValue("person@example.cz");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    const magicEndpoint = "/api/v1/providers/foodora/connections/account-1/magic-link";
+    expect(fetcher).toHaveBeenNthCalledWith(1, magicEndpoint, expect.objectContaining({
+      method: "POST", body: JSON.stringify({ email: "person@example.cz" }),
+    }));
+    const link = "https://www.foodora.cz/login?token=11111111-2222-4333-8444-555555555555";
+    await wrapper.get('input[type="url"]').setValue(link);
+    await wrapper.get("form").trigger("submit");
+    expect((wrapper.get('input[type="url"]').element as HTMLInputElement).value).toBe("");
+    await flushPromises();
+    expect(fetcher).toHaveBeenNthCalledWith(2, `${magicEndpoint}/flow-1/verify`, expect.objectContaining({
+      method: "POST", body: JSON.stringify({ link }),
+    }));
+    expect(wrapper.emitted("connected")?.[0]).toEqual([connection]);
+    expect(wrapper.html()).not.toContain(link);
+  });
+
   it("explains rejected credentials", async () => {
     vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(
       Response.json({ error: { code: "credentials_rejected" } }, { status: 422 }),
@@ -161,7 +188,7 @@ describe("foodora sign-in", () => {
     const wrapper = render();
     await fill(wrapper);
     await flushPromises();
-    await wrapper.get('.connection-actions button[type="button"]').trigger("click");
+    await wrapper.get('.connection-actions:last-child button[type="button"]').trigger("click");
     expect(wrapper.emitted("cancel")).toHaveLength(1);
     expect(fetcher).toHaveBeenLastCalledWith(`${endpoint}/flow-1`, expect.objectContaining({ method: "DELETE" }));
     wrapper.unmount();

@@ -99,6 +99,31 @@ def test_password_login_can_complete_without_verification() -> None:
     assert "private-refresh" not in repr(outcome)
 
 
+def test_magic_link_flow_keeps_link_server_side_and_cannot_replay() -> None:
+    transport = Transport(
+        {"status": "magic_sent", "cookies": {"dhhPerseusSessionId": "guest-session"}},
+        authenticated(),
+    )
+    sessions = LoginSessions(transport=transport)
+    outcome = sessions.start_magic(OWNER, CONNECTION, "me@example.com")
+    assert outcome.step == "link" and outcome.flow_id is not None
+    assert transport.calls[0] == {"command": "magic_request", "username": "me@example.com"}
+    identifier = outcome.flow_id
+    link = "https://www.foodora.cz/login?token=11111111-2222-4333-8444-555555555555"
+    completed = sessions.verify_magic(OWNER, CONNECTION, identifier, link)
+    assert completed.step == "completed" and completed.session is not None
+    assert transport.calls[1] == {
+        "command": "magic_redeem",
+        "username": "me@example.com",
+        "cookies": {"dhhPerseusSessionId": "guest-session"},
+        "link": link,
+    }
+    assert link not in repr(completed)
+    assert sessions._sessions == {}
+    with pytest.raises(FoodoraError, match="login_expired"):
+        sessions.verify_magic(OWNER, CONNECTION, identifier, link)
+
+
 def test_verified_login_completes_and_cannot_replay_code() -> None:
     transport = Transport(challenge(), challenge(), authenticated())
     sessions, identifier = begin(transport)

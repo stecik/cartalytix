@@ -128,6 +128,59 @@ def test_login_checks_email_and_verifies_token_against_history() -> None:
     assert "Cookie" not in calls[-1].get("headers", {})
 
 
+def test_magic_link_request_keeps_server_cookie_for_redeeming() -> None:
+    result = invoke(
+        {"command": "magic_request", "username": "test@example.invalid"},
+        [
+            response(data={}, cookies={"dhhPerseusSessionId": "guest-session"}),
+            response(data={"status": True}),
+        ],
+    )
+    assert result.get("remaining") == 0
+    assert result.get("result") == {
+        "status": "magic_sent",
+        "cookies": {"dhhPerseusSessionId": "guest-session"},
+    }
+    calls = result.get("calls", [])
+    assert calls[1].get("url") == "https://www.foodora.cz/login/new/api/magic-link"
+    assert json.loads(calls[1].get("body", "{}")) == {
+        "email": "test@example.invalid",
+        "screen": "home",
+        "incogniaToken": "",
+    }
+
+
+def test_magic_link_redeems_only_foodora_url_and_verifies_history() -> None:
+    link = "https://www.foodora.cz/login?token=11111111-2222-4333-8444-555555555555&screen=home"
+    result = invoke(
+        {
+            "command": "magic_redeem",
+            "link": link,
+            "cookies": {"dhhPerseusSessionId": "guest-session"},
+        },
+        login_responses()[2:],
+    )
+    assert result.get("remaining") == 0
+    assert result.get("result", {}).get("session") == stored()
+    calls = result.get("calls", [])
+    assert calls[0].get("url") == "https://www.foodora.cz/login/new/api/magic-link-login"
+    assert json.loads(calls[0].get("body", "{}")) == {
+        "hash": "11111111-2222-4333-8444-555555555555",
+        "incogniaToken": "",
+    }
+    assert calls[0].get("headers", {}).get("Cookie") == "dhhPerseusSessionId=guest-session"
+    assert link not in json.dumps(result.get("result"))
+
+
+def test_magic_link_rejects_foreign_url_without_provider_request() -> None:
+    result = invoke(
+        {"command": "magic_redeem", "link": "https://evil.example/login?token=11111111-2222-4333-8444-555555555555"},
+        [],
+    )
+    assert result.get("error") == "magic_link_rejected"
+    assert result.get("calls") == []
+
+
 def test_login_metadata_does_not_override_api_verified_token_identity() -> None:
     rows = login_responses()
     rows[2]["data"] = {"user_id": "web-identifier", "code": "web-customer-code"}

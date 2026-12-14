@@ -34,9 +34,22 @@ ERROR_CODES = frozenset(
         "password_login_unavailable",
         "login_identity_unavailable",
         "otp_rejected",
+        "magic_link_rejected",
     }
 )
 METHODS = frozenset({"EMAIL", "SMS", "CALL"})
+SITE_COOKIE_NAMES = frozenset(
+    {
+        "token",
+        "refresh_token",
+        "device_token",
+        "dhhPerseusGuestId",
+        "dhhPerseusSessionId",
+        "ld_key",
+        "_pxhd",
+        "__cf_bm",
+    }
+)
 
 
 class FoodoraError(ProviderError):
@@ -158,13 +171,21 @@ def execute(payload: dict[str, Any]) -> dict[str, Any]:
             or any(not isinstance(method, str) or method not in METHODS for method in methods)
             or not isinstance(cookies, dict)
             or any(
-                name not in {"token", "refresh_token", "device_token"}
+                name not in SITE_COOKIE_NAMES
                 or not valid_credential(value)
                 for name, value in cookies.items()
             )
         ):
             raise FoodoraError("provider_response_invalid")
         return {"status": "otp_required", "methods": methods, "cookies": cookies}
+    if data.get("status") == "magic_sent":
+        cookies = data.get("cookies")
+        if not isinstance(cookies, dict) or any(
+            name not in SITE_COOKIE_NAMES or not valid_credential(value)
+            for name, value in cookies.items()
+        ):
+            raise FoodoraError("provider_response_invalid")
+        return {"status": "magic_sent", "cookies": cookies}
     session = FoodoraSession.from_payload(data.get("session"))
     report = data.get("report")
     if not isinstance(report, dict) or report.get("authenticated") is not True:

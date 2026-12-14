@@ -13,7 +13,7 @@ from .session import FoodoraError, FoodoraSession, execute
 
 @dataclass(frozen=True, repr=False)
 class LoginOutcome:
-    step: Literal["method", "otp", "completed"]
+    step: Literal["method", "otp", "link", "completed"]
     flow_id: str | None = None
     methods: tuple[str, ...] = ()
     method: str | None = None
@@ -31,7 +31,7 @@ class LoginSession:
     cookies: dict[str, str] = field(default_factory=dict)
     methods: tuple[str, ...] = ()
     method: str | None = None
-    step: Literal["login", "method", "otp"] = "login"
+    step: Literal["login", "method", "otp", "magic"] = "login"
     attempts: int = 0
     lock: Lock = field(default_factory=Lock)
 
@@ -50,10 +50,11 @@ class LoginSessions:
         transport: Callable[[dict[str, Any]], dict[str, Any]] = execute,
         clock: Callable[[], float] = time.monotonic,
         ttl: float = 600,
+        magic_ttl: float = 3600,
         maximum: int = 16,
     ) -> None:
         self._transport, self._clock = transport, clock
-        self._ttl, self._maximum = ttl, maximum
+        self._ttl, self._magic_ttl, self._maximum = ttl, magic_ttl, maximum
         self._sessions: dict[str, LoginSession] = {}
         self._guard = Lock()
 
@@ -73,6 +74,25 @@ class LoginSessions:
     def send(self, owner: UUID, connection: UUID, identifier: str, method: str) -> LoginOutcome:
         session = self._acquire(owner, connection, identifier)
         return self._run(identifier, session, "send", method=method)
+
+    def start_magic(self, owner: UUID, connection: UUID, email: str) -> LoginOutcome:
+        self.cleanup()
+        with self._guard:
+            if len(self._sessions) >= self._maximum or any(
+                session.connection_id == connection for session in self._sessions.values()
+            ):
+                raise FoodoraError("login_busy")
+            identifier = secrets.token_urlsafe(32)
+            session = LoginSession(owner, connection, email, "", self._clock() + self._magic_ttl)
+            session.lock.acquire()
+            self._sessions[identifier] = session
+        return self._run(identifier, session, "magic_request")
+
+    def verify_magic(
+        self, owner: UUID, connection: UUID, identifier: str, link: str
+    ) -> LoginOutcome:
+        session = self._acquire(owner, connection, identifier)
+        return self._run(identifier, session, "magic_redeem", link=link)
 
     def verify(self, owner: UUID, connection: UUID, identifier: str, code: str) -> LoginOutcome:
         session = self._acquire(owner, connection, identifier)
@@ -116,10 +136,11 @@ class LoginSessions:
         self,
         identifier: str,
         session: LoginSession,
-        operation: Literal["login", "send", "verify"],
+        operation: Literal["login", "send", "verify", "magic_request", "magic_redeem"],
         *,
         method: str | None = None,
         code: str | None = None,
+        link: str | None = None,
     ) -> LoginOutcome:
         try:
             with self._guard:
@@ -132,15 +153,23 @@ class LoginSessions:
                     if session.step != "otp" or not code:
                         raise FoodoraError("login_flow_incomplete")
                     session.attempts += 1
-                payload: dict[str, Any] = {
-                    "command": "login" if operation == "login" else "otp",
-                    "username": session.email,
-                    "password": session.password,
-                }
-                if operation != "login":
-                    payload.update(cookies=session.cookies.copy(), method=session.method)
-                if operation == "verify":
-                    payload["otp"] = code
+                elif operation == "magic_redeem" and (session.step != "magic" or not link):
+                    raise FoodoraError("login_flow_incomplete")
+                payload: dict[str, Any]
+                if operation in {"magic_request", "magic_redeem"}:
+                    payload = {"command": operation, "username": session.email}
+                    if operation == "magic_redeem":
+                        payload.update(cookies=session.cookies.copy(), link=link)
+                else:
+                    payload = {
+                        "command": "login" if operation == "login" else "otp",
+                        "username": session.email,
+                        "password": session.password,
+                    }
+                    if operation != "login":
+                        payload.update(cookies=session.cookies.copy(), method=session.method)
+                    if operation == "verify":
+                        payload["otp"] = code
             try:
                 result = self._transport(payload)
             finally:
@@ -170,9 +199,19 @@ class LoginSessions:
         self,
         identifier: str,
         session: LoginSession,
-        operation: Literal["login", "send", "verify"],
+        operation: Literal["login", "send", "verify", "magic_request", "magic_redeem"],
         result: dict[str, Any],
     ) -> LoginOutcome:
+        if operation == "magic_request":
+            cookies = result.get("cookies")
+            if result.get("status") != "magic_sent" or not isinstance(cookies, dict) or any(
+                not isinstance(key, str) or not isinstance(value, str)
+                for key, value in cookies.items()
+            ):
+                raise FoodoraError("provider_response_invalid")
+            session.cookies = cookies.copy()
+            session.step = "magic"
+            return LoginOutcome("link", identifier)
         if result.get("status") == "otp_required":
             if operation == "verify":
                 raise FoodoraError("otp_rejected")

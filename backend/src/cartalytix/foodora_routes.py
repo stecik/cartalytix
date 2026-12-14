@@ -19,6 +19,8 @@ from cartalytix.schemas import (
     FoodoraAuthorizeInput,
     FoodoraLoginInput,
     FoodoraLoginOutput,
+    FoodoraMagicLinkInput,
+    FoodoraMagicLinkVerifyInput,
     FoodoraMethod,
     FoodoraMethodInput,
     FoodoraVerificationInput,
@@ -105,6 +107,43 @@ def login_connection(
         db,
         lambda sessions: sessions.start(
             owner_id, identifier, str(payload.email), payload.password.get_secret_value()
+        ),
+    )
+
+
+@router.post("/connections/{identifier}/magic-link", response_model=FoodoraLoginOutput)
+def request_magic_link(
+    identifier: UUID, payload: FoodoraMagicLinkInput, request: Request, owner: Owner, db: Db
+) -> FoodoraLoginOutput:
+    owner_id = owner.id
+    return _login(
+        identifier,
+        request,
+        owner_id,
+        db,
+        lambda sessions: sessions.start_magic(owner_id, identifier, str(payload.email)),
+    )
+
+
+@router.post(
+    "/connections/{identifier}/magic-link/{flow_id}/verify", response_model=FoodoraLoginOutput
+)
+def verify_magic_link(
+    identifier: UUID,
+    flow_id: str,
+    payload: FoodoraMagicLinkVerifyInput,
+    request: Request,
+    owner: Owner,
+    db: Db,
+) -> FoodoraLoginOutput:
+    owner_id = owner.id
+    return _login(
+        identifier,
+        request,
+        owner_id,
+        db,
+        lambda sessions: sessions.verify_magic(
+            owner_id, identifier, flow_id, payload.link.get_secret_value()
         ),
     )
 

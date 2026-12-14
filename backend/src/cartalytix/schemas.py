@@ -195,6 +195,16 @@ class FoodoraLoginInput(BaseModel):
     password: SecretStr = Field(min_length=1, max_length=1024)
 
 
+class FoodoraMagicLinkInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+
+
+class FoodoraMagicLinkVerifyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    link: SecretStr = Field(min_length=1, max_length=2048)
+
+
 class FoodoraMethodInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     method: FoodoraMethod
@@ -214,7 +224,7 @@ class FoodoraVerificationInput(BaseModel):
 
 
 class FoodoraLoginOutput(BaseModel):
-    step: Literal["method", "otp", "completed"]
+    step: Literal["method", "otp", "link", "completed"]
     flow_id: str | None = None
     methods: list[FoodoraMethod] = Field(default_factory=list)
     method: FoodoraMethod | None = None

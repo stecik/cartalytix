@@ -30,7 +30,7 @@ class Logins:
         self.subject = "42"
         self.calls: list[str] = []
 
-    def outcome(self, step: Literal["method", "otp", "completed"]) -> LoginOutcome:
+    def outcome(self, step: Literal["method", "otp", "link", "completed"]) -> LoginOutcome:
         return LoginOutcome(
             step=step,
             flow_id="flow" if step != "completed" else None,
@@ -51,6 +51,17 @@ class Logins:
         assert flow_id == "flow" and method == "EMAIL"
         self.calls.append("send")
         return self.outcome("otp")
+
+    def start_magic(self, owner: UUID, connection: UUID, email: str) -> LoginOutcome:
+        assert email == "customer@example.com"
+        self.calls.append("magic_request")
+        return self.outcome("link")
+
+    def verify_magic(self, owner: UUID, connection: UUID, flow_id: str, link: str) -> LoginOutcome:
+        assert flow_id == "flow"
+        assert link == "https://www.foodora.cz/login?token=11111111-2222-4333-8444-555555555555"
+        self.calls.append("magic_redeem")
+        return self.outcome("completed")
 
     def verify(self, owner: UUID, connection: UUID, flow_id: str, code: str) -> LoginOutcome:
         self.calls.append("verify")
@@ -103,6 +114,24 @@ def test_password_login_encrypts_refresh_session(
             row.encrypted_refresh_token
         )
         assert json.loads(saved) == payload()
+
+
+def test_magic_link_connects_same_account_without_exposing_link(
+    authorized: TestClient, engine: Engine, logins: Logins
+) -> None:
+    identifier = create(authorized)
+    base = f"{PREFIX}/{identifier}/magic-link"
+    requested = authorized.post(base, json={"email": "customer@example.com"}, headers=HEADERS)
+    assert requested.status_code == 200 and requested.json().get("step") == "link"
+    assert requested.json().get("flow_id") == "flow"
+    link = "https://www.foodora.cz/login?token=11111111-2222-4333-8444-555555555555"
+    completed = authorized.post(f"{base}/flow/verify", json={"link": link}, headers=HEADERS)
+    assert completed.status_code == 200 and completed.json().get("step") == "completed"
+    assert link not in completed.text
+    assert logins.calls == ["magic_request", "magic_redeem"]
+    with Session(engine) as db:
+        row = db.get(ProviderConnection, UUID(identifier))
+        assert row is not None and row.account_subject == "42" and row.status == "connected"
 
 
 def test_method_and_otp_flow_keeps_secrets_out_of_responses(
