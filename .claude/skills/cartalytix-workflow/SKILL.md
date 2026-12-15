@@ -12,7 +12,7 @@ The implementing agent owns this loop. Reviewers, testers and delegated subtasks
 3. **Plan.** Create `docs/plans/<task>.md` with expected touchpoints, ordered changes, tests, verification and review. Keep both documents short.
 4. **Investigate.** Trace relevant code, consumers, existing components, fixtures and data flow. Check assumptions and update the two files if evidence changes the plan.
 5. **Write tests.** For behavior changes run the regression or acceptance test and observe the expected failure. Fix setup errors first. For test-only work or behavior-preserving refactors, prove sensitivity with a negative control or characterization case. Keep production unchanged for test-only requests.
-6. **Implement** the smallest scoped change. Respect project style, type annotations, localization, ownership and query bounds.
+6. **Implement** the smallest scoped change. Respect localization, ownership and query bounds.
 7. **Verify.** Run the focused case and affected suites, lint, types and builds. Diagnose failures, add missing regression coverage and return to 6. Record blockers honestly.
 8. **Independent review.** Start a fresh read-only subagent using `cartalytix-review`. Give the request, spec, plan, exact diff scope including untracked files and check results. Require findings supported by evidence. If unavailable, report the missing review and retain plans.
 9. **Resolve.** Verify findings. For confirmed defects add a regression case, return to 6, retest and obtain fresh review. For a clean review proceed to 10. Separate unrelated issues without expanding scope.
@@ -22,6 +22,7 @@ The implementing agent owns this loop. Reviewers, testers and delegated subtasks
 
 | Task | Additional skills (prefix each with `cartalytix-`) |
 | --- | --- |
+| Python or TypeScript code and tests, including Vue scripts | coding-style |
 | Bug or regression | fix-bug |
 | Python unit, API or integration tests | test-backend |
 | Store provider, sign-in or sync | add-connector for new providers, test-connector |
