@@ -18,12 +18,10 @@
 
 ## Workflow
 
-1. Understand request.
-2. Find relevant files using `fd` / `rg`.
-3. Read needed context only.
-4. Make requested change only.
-5. Verify it works.
-6. Reply briefly with what changed.
+- Read the matching `.claude/skills/<name>/SKILL.md` before starting. `.agents/skills` links to the same directory.
+- For code changes including bugs and test-only edits, follow `cartalytix-workflow` once. Its temporary spec and plan under `docs/specs` and `docs/plans` are allowed. Reviewers and delegated testers do not restart it.
+- For standalone reviews use `cartalytix-review`, for skill creation or edits use `cartalytix-write-skill`. Questions and read-only checks skip implementation planning.
+- Use `cartalytix-test` for test runs, `cartalytix-security` for vulnerability checks, `cartalytix-commit` for commit messages and `cartalytix-release` for releases. These skills do not authorize a commit, push or release by themselves.
 
 ## Tooling
 
