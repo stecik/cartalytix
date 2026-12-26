@@ -144,6 +144,7 @@ def mcp_app(client: TestClient, engine: Engine, tmp_path: Path) -> FastAPI:
         allowed_origins=[PUBLIC],
         token_key_file=str(key),
         public_url=PUBLIC,
+        mcp_gateway_origin="https://gateway.example",
     )
     return create_app(settings, engine=engine, limiter=UnlimitedLimiter())
 
@@ -333,6 +334,10 @@ def test_untrusted_host_and_disabled_connector(web: TestClient, client: TestClie
     "redirect",
     [
         "https://evil.example/callback",
+        "https://gateway.example.evil.example/.idp/upstream/cartalytix",
+        "https://gateway.example/.idp/upstream/notion",
+        "https://gateway.example/.idp/upstream/cartalytix?redirect=foreign",
+        "http://gateway.example/.idp/upstream/cartalytix",
         "http://evil.example/callback",
         "https://chatgpt.com/connector/oauth/abc?next=https://evil.example",
         "https://chatgpt.com.evil.example/connector_platform_oauth_redirect",
@@ -352,8 +357,26 @@ def test_registration_rejects_foreign_redirects(web: TestClient, redirect: str) 
     assert response.json().get("error") == "invalid_redirect_uri"
 
 
-def test_chatgpt_confidential_client_flow(web: TestClient) -> None:
-    for redirect in [CHATGPT_REDIRECT, "https://chatgpt.com/connector_platform_oauth_redirect"]:
+def test_gateway_origin() -> None:
+    assert Settings(mcp_gateway_origin="").mcp_gateway_origin is None
+    for url in [
+        "http://gateway.example",
+        "https://gateway.example/path",
+        "https://a:b@gateway.example",
+    ]:
+        with pytest.raises(ValueError):
+            Settings(mcp_gateway_origin=url)
+
+
+@pytest.mark.parametrize(
+    "callback",
+    [
+        "https://chatgpt.com/connector_platform_oauth_redirect",
+        "https://gateway.example/.idp/upstream/cartalytix",
+    ],
+)
+def test_confidential_client_flow(web: TestClient, callback: str) -> None:
+    for redirect in [CHATGPT_REDIRECT, callback]:
         registered = register(web, redirect, token_endpoint_auth_method="client_secret_post")
         assert registered.get("client_secret")
     login(web, OWNER)

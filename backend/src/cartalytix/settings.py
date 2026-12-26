@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     sync_run_failed_retention_days: int = Field(default=90, ge=1)
     # Public origin of this instance; enables the MCP connector. Never derived from Host headers.
     public_url: AnyHttpUrl | None = None
+    mcp_gateway_origin: AnyHttpUrl | None = None
 
     @property
     def albert_configured(self) -> bool:
@@ -59,7 +60,7 @@ class Settings(BaseSettings):
     def optional_albert_secret(cls, value: object) -> object:
         return None if value == "" else value
 
-    @field_validator("public_url", mode="before")
+    @field_validator("public_url", "mcp_gateway_origin", mode="before")
     @classmethod
     def optional_public_url(cls, value: object) -> object:
         # Compose passes an unset variable as an empty string.
@@ -67,6 +68,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def secure_production(self) -> Settings:
+        if self.mcp_gateway_origin is not None:
+            gateway = self.mcp_gateway_origin
+            if (
+                gateway.scheme != "https"
+                or gateway.path not in (None, "", "/")
+                or any(
+                    v is not None
+                    for v in (gateway.username, gateway.password, gateway.query, gateway.fragment)
+                )
+            ):
+                raise ValueError("MCP gateway must be an HTTPS origin")
         if self.public_url is not None:
             url = self.public_url
             if url.path not in (None, "", "/") or url.query or url.fragment or url.username:

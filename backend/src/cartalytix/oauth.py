@@ -84,7 +84,10 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 class McpUrls:
     """Public endpoints derived only from configuration, never from request headers."""
 
-    def __init__(self, public_url: AnyHttpUrl) -> None:
+    def __init__(self, public_url: AnyHttpUrl, gateway: AnyHttpUrl | None = None) -> None:
+        self.gateway_callback = (
+            f"{str(gateway).rstrip('/')}/.idp/upstream/cartalytix" if gateway else None
+        )
         self.origin = str(public_url).rstrip("/")
         self.resource = f"{self.origin}/mcp"
         self.issuer = f"{self.origin}/api/v1/oauth"
@@ -97,7 +100,9 @@ class McpUrls:
             return False
 
 
-def allowed_redirect(uri: AnyUrl) -> bool:
+def allowed_redirect(uri: AnyUrl, gateway_callback: str | None = None) -> bool:
+    if gateway_callback is not None and str(uri) == gateway_callback:
+        return True
     if CHATGPT_REDIRECT.fullmatch(str(uri)):
         return True
     return (
@@ -159,7 +164,7 @@ class DatabaseOAuthProvider(
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         uris = client_info.redirect_uris or []
-        if not uris or not all(allowed_redirect(uri) for uri in uris):
+        if not uris or not all(allowed_redirect(uri, self.urls.gateway_callback) for uri in uris):
             raise RegistrationError("invalid_redirect_uri", "Redirect URI is not allowed")
         registration = client_info.model_dump(
             mode="json", exclude={"client_secret"}, exclude_none=True

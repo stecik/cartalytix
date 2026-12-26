@@ -804,7 +804,7 @@ def _token_route(provider: DatabaseOAuthProvider, urls: McpUrls) -> Route:
 
 def create_mcp(engine: Engine, settings: Settings) -> McpConnector:
     assert settings.public_url is not None
-    urls = McpUrls(settings.public_url)
+    urls = McpUrls(settings.public_url, settings.mcp_gateway_origin)
     provider = DatabaseOAuthProvider(engine, TokenCipher(settings), urls)
     server = MCPServer(
         name="Cartalytix",
