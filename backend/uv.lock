@@ -133,7 +133,7 @@ wheels = [
 
 [[package]]
 name = "cartalytix"
-version = "1.6.3"
+version = "1.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
